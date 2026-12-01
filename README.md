@@ -10,7 +10,7 @@ A single causal dip-and-recovery scalper for make.fun's 4-hour BTC trading-bot r
 
 **Why this shape:** a beam search over the dev window found a +$118.73 ceiling with a median sell of +55 bps over a 23-bar hold — the edge is banking small, fast take-profits, not holding for big moves. The 1-bar return autocorrelation (+0.108) motivates the recovery entry. A flat-market grinder (3 bps dips, +25 bps TP) was tested and rejected: it tripled trade counts but lost on all three test tapes. Parameters were validated on two other 24-hour tapes out-of-sample with no retuning (24h-1130 +$3.10, 4h-1129 +$12.37).
 
-**Local backtests** (Python re-implementation of the harness fill math, validated by reproducing the kit's buy-and-hold grade-local to the last digit): dev window **+$8.31** on $1,000 (138 trades, max drawdown 2.59%); six cold-start 240-bar slices: PnL -3.2 / +1.2 / +3.7 / +0.2 / +2.0 / +6.0 with 20 / 30 / 20 / 22 / 20 / 25 trades — every slice meets the race's 20-trade bar, 5 of 6 slices positive.
+**Local backtests** (Python re-implementation of the harness fill math, validated by reproducing the kit's buy-and-hold grade-local to the last digit): dev window **+$8.50** on $1,000 (136 trades, max drawdown 2.63%, 0 rejected orders); six cold-start 240-bar slices: PnL -3.19 / +0.78 / +3.39 / +0.12 / +1.99 / +6.02 with 20 / 28 / 18 / 21 / 20 / 25 trades — 5 of 6 slices meet the race's 20-trade bar, 5 of 6 slices positive.
 
 ## Run it
 

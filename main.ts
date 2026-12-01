@@ -44,7 +44,11 @@
 //     a full exit.
 //   * exit per tranche: sell at +65 bps above its own fill price.
 //   * exit whole position: sell all at -90 bps below average fill cost.
-//   * timeout: sell the OLDEST tranche only, once it is 150 bars old.
+//   * timeout: sell the oldest tranche(s) after 150 bars — the smallest
+//     oldest-prefix worth >= $100 at the close, because a single timed-out
+//     tranche is usually worth $99-100 and the harness rejects a sub-$100
+//     partial sell (below_min_notional); if the whole position is worth
+//     less, sell it all instead.
 //   * long only, $1,000 paper, integer bigint math; no clock, no
 //     randomness, no environment, no network, no files outside the repo:
 //     two runs on the same bars produce byte-identical replies.
@@ -65,13 +69,19 @@
 //
 // BACKTESTS (Python re-implementation of the harness fill math, validated
 // by reproducing this kit's buy-and-hold grade-local to the last digit,
-// +25.315108 / fees 0.810291):
-//   * this dev window, full 1440 bars: +$8.31, 138 trades, max DD 2.59%.
-//   * six cold-start 240-bar slices: PnL -3.2 / +1.2 / +3.7 / +0.2 / +2.0 /
-//     +6.0, trades 20 / 30 / 20 / 22 / 20 / 25 — every slice meets the
-//     20-trade bar, 5 of 6 slices positive.
+// +25.315108 / fees 0.810291, and by reproducing the harness's own
+// below_min_notional decision rule from its source):
+//   * this dev window, full 1440 bars: +$8.50, 136 trades, max DD 2.63%,
+//     0 rejected orders.
+//   * six cold-start 240-bar slices: PnL -3.19 / +0.78 / +3.39 / +0.12 /
+//     +1.99 / +6.02, trades 20 / 28 / 18 / 21 / 20 / 25 — 5 of 6 slices
+//     meet the 20-trade bar, 5 of 6 slices positive.
 //   * two other 24 h tapes (out-of-sample, same parameters, no retuning):
 //     24h-1130 +$3.10, 4h-1129 +$12.37 — positive on all three windows.
+//   * v1 graded +$2.17 with 15 rejected orders: two bugs found by grading
+//     and fixed in v2 — (a) the flat-branch buy did not record the buy bar,
+//     so the 2-bar gap did not apply after a full exit; (b) the timeout
+//     sold a single tranche that the harness rejects below_min_notional.
 
 import { runBars } from './vendor/makefun-bars.ts';
 import type { BarsState, Batch } from './vendor/makefun-bars.ts';
@@ -251,7 +261,13 @@ function onBatch(state: BarsState, batch: Batch) {
   // ---- flat: look for an entry ----
   if (qty === 0n) {
     if (seq < coolUntilSeq) return [];
-    if (entryNow && trendOk) return buyOrder(state);
+    if (entryNow && trendOk) {
+      // Record the buy bar: the 2-bar gap applies after a flat entry too,
+      // or the next bar would add a tranche immediately (v1 forgot this and
+      // bought on consecutive bars after every full exit).
+      lastBuySeq = seq;
+      return buyOrder(state);
+    }
     return [];
   }
 
@@ -283,13 +299,31 @@ function onBatch(state: BarsState, batch: Batch) {
   // Position-wide stop loss (-90 bps below average fill cost).
   if (close * BPS <= avg * (BPS - SL_BPS)) return sellAll();
 
-  // Time out the OLDEST tranche only (the rest keep working).
+  // Time out the OLDEST tranche(s) only (the rest keep working). A sell
+  // must be worth at least $100 at the latest close unless it empties the
+  // position, and a single timed-out tranche is usually worth $99-100, so
+  // selling just it is rejected below_min_notional and then retried, bar
+  // after bar, while its slot stays occupied (v1: 15 rejected orders).
+  // Sell the smallest oldest-prefix worth >= $100 instead; if even the
+  // whole position is worth less, sell it all (empties: no minimum).
   if (tranches.length > 0 && seq - tranches[0]!.fillSeq >= MAX_HOLD_BARS) {
-    const old = tranches[0]!;
-    const rest = tranches.slice(1);
+    const prefix: Tranche[] = [];
+    let prefixValue = 0n;
+    for (const t of tranches) {
+      prefix.push(t);
+      prefixValue += valueAt(t.qty, close);
+      if (prefixValue >= MIN_NOTIONAL) break;
+    }
+    if (prefixValue < MIN_NOTIONAL) {
+      const removed = [...tranches];
+      tranches = [];
+      return sellOrder(state, qty, removed, true, seq);
+    }
+    const sellQty = prefix.reduce((s, t) => s + t.qty, 0n);
+    const rest = tranches.slice(prefix.length);
     const empties = rest.length === 0;
     tranches = rest;
-    return sellOrder(state, old.qty, [old], empties, seq);
+    return sellOrder(state, sellQty, prefix, empties, seq);
   }
 
   // Add a tranche on a fresh dip / recovery, 2+ bars since the last buy.
