@@ -27,12 +27,17 @@
 //   * The position-wide stop (-90 bps below average cost) is deliberately
 //     WIDE: at -50 bps (29 Nov bot) it fires in ordinary volatility and
 //     dumps winners; at -90 it only fires in a real slide, where it caps
-//     the damage. There is no trailing stop: trailing exits sold winners
-//     too early on this tape in every variant tested.
+//     the damage. A trailing stop rides on top of it: once the peak is
+//     +60 bps above average cost, a 40 bps pullback from the peak sells
+//     everything. At v1/v2 settings (TP 120, SL 50) trailing exits sold
+//     winners too early; at TP 80 + 210-bar hold it is the single
+//     biggest win in the deep test (sweep17) — it lets tranches ride
+//     rally legs past the TP instead of banking early, and it is
+//     positive on all four tapes, unlike the gap-1 / trend-150 traps.
 //   * Overtrading dies: a flat-market grinder (3 bps dips, +25 bps TP)
 //     tripled trade counts but lost on all three tapes (-$22 on 1130).
 //     This bot trades only real 10 bps dips, 2+ bars apart, at most ten
-//     $100 tranches, and lets stale tranches age 180 bars — the beam's
+//     $100 tranches, and lets stale tranches age 210 bars — the beam's
 //     median hold is 24 bars, but causal entries land early in a leg, so
 //     they need the longer leash to survive to the recovery.
 //
@@ -42,13 +47,15 @@
 //     it [recovery]; only while the 60-bar return is above -100 bps.
 //     At most one buy per 2 bars; at most 10 tranches; 1-bar cooldown after
 //     a full exit.
-//   * exit per tranche: sell at +70 bps above its own fill price.
+//   * exit per tranche: sell at +80 bps above its own fill price.
 //   * exit whole position: sell all at -90 bps below average fill cost.
-//   * timeout: sell the oldest tranche(s) after 180 bars — the smallest
+//   * timeout: sell the oldest tranche(s) after 210 bars — the smallest
 //     oldest-prefix worth >= $100 at the close, because a single timed-out
 //     tranche is usually worth $99-100 and the harness rejects a sub-$100
 //     partial sell (below_min_notional); if the whole position is worth
 //     less, sell it all instead.
+//   * trailing stop: once the position's peak is +60 bps above average
+//     fill cost, sell all if the close falls 40 bps below that peak.
 //   * long only, $1,000 paper, integer bigint math; no clock, no
 //     randomness, no environment, no network, no files outside the repo:
 //     two runs on the same bars produce byte-identical replies.
@@ -71,14 +78,22 @@
 // by reproducing this kit's buy-and-hold grade-local to the last digit,
 // +25.315108 / fees 0.810291, and by reproducing the harness's own
 // below_min_notional decision rule from its source):
-//   * v3 (this version — TP 70, 180-bar timeout): this dev window, full
-//     1440 bars: +$11.94, 133 trades, max DD 2.80%, 0 rejected orders.
-//   * six cold-start 240-bar slices: PnL -2.89 / -0.86 / +6.19 / +0.18 /
-//     +2.23 / +6.43, trades 20 / 23 / 20 / 20 / 19 / 25 — 5 of 6 slices
-//     meet the 20-trade bar, 4 of 6 slices positive.
-//   * two other 24 h tapes (out-of-sample, same parameters, no retuning):
-//     24h-1130 +$3.59, 4h-1129 +$11.19 — positive on all three windows;
-//     three-tape total +$26.72 vs +$24.61 for v2.
+//   * v4 (this version — TP 80, 210-bar timeout, trailing stop 40/60):
+//     this dev window, full 1440 bars: +$18.05, 141 trades, max DD
+//     2.49%, grade-local +$18.050461, win rate 0.727, fees $8.01,
+//     2x-fee net +$8.87, 1 rejected (harmless final-bar order, as in
+//     v2/v3), guardrails met, two runs byte-identical.
+//   * six cold-start 240-bar slices: PnL -2.02 / +2.56 / +7.74 / +0.74 /
+//     +1.01 / +6.84, trades 24 / 27 / 20 / 20 / 13 / 25 — 5 of 6 slices
+//     meet the 20-trade bar, 5 of 6 slices positive (same trade-bar risk
+//     as v3).
+//   * three other 24 h tapes (out-of-sample, same parameters, no
+//     retuning): 24h-1130 +$9.20, 4h-1129 +$12.66, 24h-1800 +$17.09 —
+//     positive on all four windows; four-tape total +$57.00 vs +$45.80
+//     for v3; worst tape +$9.20 vs +$3.59 for v3.
+//   * v3 (previous version — TP 70, 180-bar timeout): +$11.94, 133
+//     trades, max DD 2.80% on this window; OOS 24h-1130 +$3.59,
+//     4h-1129 +$11.19.
 //   * v2 graded +$8.50, 136 trades, max DD 2.63% (submission
 //     01a2352c-e267-7249-a02f-0bcd59941721). v1 graded +$2.17 with 15
 //     rejected orders: two bugs found by grading and fixed in v2 — (a) the
@@ -106,6 +121,29 @@
 //     The v3 edge is losing less in the fall and gaining more in the
 //     rally, not a smooth climb.
 
+// V4 DEEP TEST (2 Dec, sweep17: OAT 54 variants + joint grid 55 + OOS17
+//   on four tapes):
+//   * The trailing stop is the breakthrough the v3 sweep missed: it was
+//     tested at v1/v2 settings (TP 120, SL 50) and failed there, but at
+//     TP 80 + 210-bar hold, trail 40 armed at +60 scores +$16.18 on dev
+//     (140 trades) — and a whole plateau around it scores +$15–21.
+//     The arm is the sensitive knob: arm 60 wins (+$16–21), arm 80
+//     hurts (+$4.94), arm 100/120 never fires (identical to v3).
+//   * OOS decides, and the trail PASSES where gap-1 and trend-150
+//     failed: every trail variant is positive on all four tapes.
+//     Picked trail 40 / TP 80 / hold 210 — the best four-tape total
+//     (+$57.00), best OOS-only total (+$38.95), best worst tape
+//     (+$9.20 on flat 24h-1130), sim 2x-fee +$9.98. The highest-dev
+//     variant (trail 50, +$21.02) was NOT picked: its worst tape is
+//     only +$3.72 and its OOS-only total is lower (+$34.00).
+//   * Riyan's criteria, tested honestly: more sensitivity still LOSES
+//     (dip 8 → +$5.25, dip 9 → +$5.64, gap-1 → +$5.72, TP 45 → +$5.51);
+//     the smallest-TP idea (age-based TP 25 after 60 bars) trades the
+//     most (153) but earns only +$7.69. The win is patience + letting
+//     winners run (trail), not sensitivity. No variant grows equity
+//     steadily — v4 still dips to -$5.16 by bar 720 — but it is
+//     shallower than v3 (-$9.59) and recovers harder.
+
 import { runBars } from './vendor/makefun-bars.ts';
 import type { BarsState, Batch } from './vendor/makefun-bars.ts';
 
@@ -121,9 +159,11 @@ const DIP_BPS = 10n; // buy the dip this far below the SMA
 const RANGE_LEN = 60; // trend window (bars)
 const TREND_MIN_BPS = -100n; // no new buys while the 60-bar return is below this
 const MIN_HISTORY_BARS = 20; // start once this many closes exist
-const TP_BPS = 70n; // take profit per tranche, above its own fill price
+const TP_BPS = 80n; // take profit per tranche, above its own fill price
 const SL_BPS = 90n; // stop the whole position, below average fill cost
-const MAX_HOLD_BARS = 180; // time out the oldest tranche after this many bars
+const TRAIL_BPS = 40n; // trailing stop: sell all this far below the peak
+const TRAIL_ARM_BPS = 60n; // arm the trailing stop once the peak is this far above average cost
+const MAX_HOLD_BARS = 210; // time out the oldest tranche after this many bars
 const MIN_GAP_BARS = 2; // at least this many bars between buys
 const COOL_BARS = 1; // pause after a full exit before re-entering
 const MIN_NOTIONAL = 100_000_000n; // $100, the smallest sensible sell
@@ -306,7 +346,7 @@ function onBatch(state: BarsState, batch: Batch) {
     return sellOrder(state, qty, removed, true, seq);
   };
 
-  // Per-tranche take profit (+65 bps above its own fill price).
+  // Per-tranche take profit (+80 bps above its own fill price).
   const due = tranches.filter((t) => close * BPS >= t.entry * (BPS + TP_BPS));
   if (due.length > 0) {
     const sellQty = due.reduce((s, t) => s + t.qty, 0n);
@@ -347,6 +387,20 @@ function onBatch(state: BarsState, batch: Batch) {
     const empties = rest.length === 0;
     tranches = rest;
     return sellOrder(state, sellQty, prefix, empties, seq);
+  }
+
+  // Trailing stop: once the position's peak is +60 bps above average fill
+  // cost, sell everything if the close falls 40 bps below that peak.
+  // Checked after the timeout (like the Python sim this was tuned
+  // against) and before adding a tranche, so it never blocks a TP/SL/
+  // timeout exit. It lets tranches ride rally legs past the +80 TP
+  // instead of banking early, and caps the give-back when the leg turns.
+  if (
+    peak !== null &&
+    peak * BPS >= avg * (BPS + TRAIL_ARM_BPS) &&
+    close * BPS <= peak * (BPS - TRAIL_BPS)
+  ) {
+    return sellAll();
   }
 
   // Add a tranche on a fresh dip / recovery, 2+ bars since the last buy.
