@@ -13,8 +13,8 @@
 //   * Microstructure on the same tape: after a 10 bps dip below SMA-10 the
 //     mean move is only +9.5 bps over 30 bars (vs +4.9 unconditional), so a
 //     wide take-profit (+120, as our 29 Nov 4h bot used) almost never lands
-//     and tranches bleed out on stops/timeouts. A +65 bps TP lands often
-//     enough to win ~82% of round trips.
+//     and tranches bleed out on stops/timeouts. A +70 bps TP lands often
+//     enough once the leash is long enough for tranches to reach it.
 //   * 1-bar returns are slightly positively autocorrelated (+0.108), so a
 //     second entry fires on the recovery: the bar that crosses back above
 //     the SMA after dipping below it. That entry alone is small but it is
@@ -32,7 +32,7 @@
 //   * Overtrading dies: a flat-market grinder (3 bps dips, +25 bps TP)
 //     tripled trade counts but lost on all three tapes (-$22 on 1130).
 //     This bot trades only real 10 bps dips, 2+ bars apart, at most ten
-//     $100 tranches, and lets stale tranches age 150 bars — the beam's
+//     $100 tranches, and lets stale tranches age 180 bars — the beam's
 //     median hold is 24 bars, but causal entries land early in a leg, so
 //     they need the longer leash to survive to the recovery.
 //
@@ -42,9 +42,9 @@
 //     it [recovery]; only while the 60-bar return is above -100 bps.
 //     At most one buy per 2 bars; at most 10 tranches; 1-bar cooldown after
 //     a full exit.
-//   * exit per tranche: sell at +65 bps above its own fill price.
+//   * exit per tranche: sell at +70 bps above its own fill price.
 //   * exit whole position: sell all at -90 bps below average fill cost.
-//   * timeout: sell the oldest tranche(s) after 150 bars — the smallest
+//   * timeout: sell the oldest tranche(s) after 180 bars — the smallest
 //     oldest-prefix worth >= $100 at the close, because a single timed-out
 //     tranche is usually worth $99-100 and the harness rejects a sub-$100
 //     partial sell (below_min_notional); if the whole position is worth
@@ -58,30 +58,53 @@
 //     beam-search schedule on the dev window and ran a different live rule
 //     (TP 180/300, SL 50/80, trailing stop, 120-bar sell-all timeout,
 //     breakout rides, flat-window fallback). This bot has no schedule, no
-//     rides, no fallback, no trailing stop, TP 65, SL 90, 150-bar
+//     rides, no fallback, no trailing stop, TP 70, SL 90, 180-bar
 //     oldest-only timeout, and a recovery entry the 24h bot never had.
 //   * 29 Nov 4h bot (btc-race-4h-20261129-1500): dip ladder, TP 120, SL 50,
 //     trailing stop armed +60/trailing 40, 120-bar sell-all timeout,
 //     60-bar range >= 60 filter, 3-bar cooldown. This bot takes profit
-//     nearly twice as early (65), stops nearly twice as wide (90), has no
+//     nearly twice as early (70), stops nearly twice as wide (90), has no
 //     trailing stop, no range filter, a 60-bar trend filter instead, a
-//     recovery entry, and times out only the oldest tranche after 150 bars.
+//     recovery entry, and times out only the oldest tranche after 180 bars.
 //
 // BACKTESTS (Python re-implementation of the harness fill math, validated
 // by reproducing this kit's buy-and-hold grade-local to the last digit,
 // +25.315108 / fees 0.810291, and by reproducing the harness's own
 // below_min_notional decision rule from its source):
-//   * this dev window, full 1440 bars: +$8.50, 136 trades, max DD 2.63%,
-//     0 rejected orders.
-//   * six cold-start 240-bar slices: PnL -3.19 / +0.78 / +3.39 / +0.12 /
-//     +1.99 / +6.02, trades 20 / 28 / 18 / 21 / 20 / 25 — 5 of 6 slices
-//     meet the 20-trade bar, 5 of 6 slices positive.
+//   * v3 (this version — TP 70, 180-bar timeout): this dev window, full
+//     1440 bars: +$11.94, 133 trades, max DD 2.80%, 0 rejected orders.
+//   * six cold-start 240-bar slices: PnL -2.89 / -0.86 / +6.19 / +0.18 /
+//     +2.23 / +6.43, trades 20 / 23 / 20 / 20 / 19 / 25 — 5 of 6 slices
+//     meet the 20-trade bar, 4 of 6 slices positive.
 //   * two other 24 h tapes (out-of-sample, same parameters, no retuning):
-//     24h-1130 +$3.10, 4h-1129 +$12.37 — positive on all three windows.
-//   * v1 graded +$2.17 with 15 rejected orders: two bugs found by grading
-//     and fixed in v2 — (a) the flat-branch buy did not record the buy bar,
-//     so the 2-bar gap did not apply after a full exit; (b) the timeout
-//     sold a single tranche that the harness rejects below_min_notional.
+//     24h-1130 +$3.59, 4h-1129 +$11.19 — positive on all three windows;
+//     three-tape total +$26.72 vs +$24.61 for v2.
+//   * v2 graded +$8.50, 136 trades, max DD 2.63% (submission
+//     01a2352c-e267-7249-a02f-0bcd59941721). v1 graded +$2.17 with 15
+//     rejected orders: two bugs found by grading and fixed in v2 — (a) the
+//     flat-branch buy did not record the buy bar, so the 2-bar gap did not
+//     apply after a full exit; (b) the timeout sold a single tranche that
+//     the harness rejects below_min_notional.
+//
+// V3 RETUNE (2 Dec, sweep16: 1,728 variants + long-hold extension):
+//   * "More sensitive" LOSES on this tape: dip 7 bps scores -$6.25,
+//     dip 5/3 worse; TP 45 scores +$5.51; the flat-market grinder
+//     (3 bps dips, +25 bps TP) loses on all three tapes. Smaller dips
+//     buy into slides; smaller TPs do not clear the ~26 bps round-trip
+//     cost. Sensitivity was NOT increased.
+//   * What wins is patience: a 180-bar timeout (vs 150) lets more
+//     tranches reach their take-profit instead of timing out, and TP 70
+//     (vs 65) banks slightly more per win. Dev net rises +$8.50 to
+//     +$11.94 with the same 20-trade-bar risk (5 of 6 slices).
+//   * Rejected for overfitting despite higher dev nets: gap-1 accumulation
+//     (+$15.92 dev) and a looser trend filter (-150, +$14.70 dev) both go
+//     NEGATIVE out-of-sample on 24h-1130 (down to -$7.58) with slice
+//     losses to -$20.81. The -100 bps trend filter stays: it is what
+//     protects the bot on crash legs.
+//   * No variant grows equity steadily on this tape: every version dips
+//     to about -$8.50 by bar 720 (the tape falls first, then rallies).
+//     The v3 edge is losing less in the fall and gaining more in the
+//     rally, not a smooth climb.
 
 import { runBars } from './vendor/makefun-bars.ts';
 import type { BarsState, Batch } from './vendor/makefun-bars.ts';
@@ -98,9 +121,9 @@ const DIP_BPS = 10n; // buy the dip this far below the SMA
 const RANGE_LEN = 60; // trend window (bars)
 const TREND_MIN_BPS = -100n; // no new buys while the 60-bar return is below this
 const MIN_HISTORY_BARS = 20; // start once this many closes exist
-const TP_BPS = 65n; // take profit per tranche, above its own fill price
+const TP_BPS = 70n; // take profit per tranche, above its own fill price
 const SL_BPS = 90n; // stop the whole position, below average fill cost
-const MAX_HOLD_BARS = 150; // time out the oldest tranche after this many bars
+const MAX_HOLD_BARS = 180; // time out the oldest tranche after this many bars
 const MIN_GAP_BARS = 2; // at least this many bars between buys
 const COOL_BARS = 1; // pause after a full exit before re-entering
 const MIN_NOTIONAL = 100_000_000n; // $100, the smallest sensible sell
